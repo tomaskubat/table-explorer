@@ -20,7 +20,7 @@ struct RowStatement: Sendable {
 
 enum ChangeSQL {
     static func statement(_ change: RowChange, object: DatabaseObject, schema: ObjectSchema, driver: DatabaseDriver) throws -> RowStatement {
-        let name = DatabaseSession.identifier(object.name)
+        let name = object.sql
         let affected = schema.columns.filter { !$0.generated && (change.changes[$0.name] != nil || (change.original != nil && change.defaults.contains($0.name))) }
         let fields = affected.map(\.name)
         let values = affected.compactMap { change.defaults.contains($0.name) ? nil : change.changes[$0.name] }
@@ -91,7 +91,7 @@ extension DatabaseSession {
             for (change, statement) in zip(changes, statements) {
                 if let original = change.original {
                     let predicate = schema.key.map { Self.identifier($0.name) + " = ?" }.joined(separator: " AND ")
-                    var sql = "SELECT * FROM \(Self.identifier(object.name)) WHERE \(predicate)"
+                    var sql = "SELECT * FROM \(object.sql) WHERE \(predicate)"
                     if driver == .mariaDB { sql += " FOR UPDATE" }
                     let existing = try query(sql, parameters: schema.key.map { original[$0.name]! })
                     guard existing.rows.count == 1,

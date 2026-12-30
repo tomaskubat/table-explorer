@@ -130,7 +130,7 @@ private struct ChangePreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Preview Changes").font(.title2)
-            Text("\(workspace.profile.name) / \(workspace.database) / \(tab.title)").foregroundStyle(.secondary)
+            Text("\(workspace.profile.name) / \(workspace.database(of: tab.object)) / \(tab.object?.name ?? tab.title)").foregroundStyle(.secondary)
             ScrollView {
                 Text(SQLSyntax.colored(sql)).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)

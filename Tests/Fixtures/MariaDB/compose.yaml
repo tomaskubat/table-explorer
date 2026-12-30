@@ -15,6 +15,7 @@ services:
     volumes:
       - ./seed.sql:/docker-entrypoint-initdb.d/10-seed.sql:ro
       - ./scale.sql:/docker-entrypoint-initdb.d/20-scale.sql:ro
+      - ./references.sql:/docker-entrypoint-initdb.d/30-references.sql:ro
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 2s

@@ -18,7 +18,7 @@ extension SQLValue {
 }
 
 enum GridClipboard {
-    static func encode(_ rows: [[SQLValue]], fields: [String], format: RowCopyFormat, table: String, driver: DatabaseDriver) throws -> String {
+    static func encode(_ rows: [[SQLValue]], fields: [String], format: RowCopyFormat, table: DatabaseObject, driver: DatabaseDriver) throws -> String {
         switch format {
         case .text: return rows.map { $0.map(\.display).joined(separator: "\t") }.joined(separator: "\n")
         case .csv, .csvHeader:
@@ -30,7 +30,7 @@ enum GridClipboard {
             let objects = try rows.map { row in try Dictionary(uniqueKeysWithValues: zip(fields, row.map { try $0.jsonValue() })) }
             return String(decoding: try JSONSerialization.data(withJSONObject: objects, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)
         case .sql:
-            return rows.map { "INSERT INTO \(DatabaseSession.identifier(table)) (" + fields.map(DatabaseSession.identifier).joined(separator: ", ") + ") VALUES (" + $0.map { ChangeSQL.literal($0, driver: driver) }.joined(separator: ", ") + ");" }.joined(separator: "\n")
+            return rows.map { "INSERT INTO \(table.sql) (" + fields.map(DatabaseSession.identifier).joined(separator: ", ") + ") VALUES (" + $0.map { ChangeSQL.literal($0, driver: driver) }.joined(separator: ", ") + ");" }.joined(separator: "\n")
         case .markdown:
             func line(_ values: [String]) -> String {
                 "| " + values.map { $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "|", with: "\\|").replacingOccurrences(of: "\n", with: "<br>") }.joined(separator: " | ") + " |"
@@ -61,7 +61,7 @@ enum GridClipboard {
         }
     }
 
-    static func dump(_ rows: [[SQLValue]], fields: [String], table: String, driver: DatabaseDriver) throws -> String {
+    static func dump(_ rows: [[SQLValue]], fields: [String], table: DatabaseObject, driver: DatabaseDriver) throws -> String {
         let columns = fields.enumerated().map { index, field in
             let name = DatabaseSession.identifier(field)
             guard driver == .mariaDB else { return name }
@@ -75,7 +75,7 @@ enum GridClipboard {
             }
             return name + " " + type
         }
-        let ddl = "CREATE TABLE \(DatabaseSession.identifier(table)) (\(columns.joined(separator: ", ")));"
+        let ddl = "CREATE TABLE \(table.sql) (\(columns.joined(separator: ", ")));"
         guard !rows.isEmpty else { return ddl }
         return ddl + "\n" + (try encode(rows, fields: fields, format: .sql, table: table, driver: driver))
     }

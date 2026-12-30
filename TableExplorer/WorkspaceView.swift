@@ -147,10 +147,8 @@ struct WorkspaceView: View {
         HSplitView {
             if workspace.showItems {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("Navigator", selection: $workspace.navigator) {
-                        ForEach(["Items", "Queries", "History"], id: \.self) { Text($0) }
-                    }.pickerStyle(.segmented).labelsHidden().controlSize(.small).tint(.gray)
-                    .padding(.horizontal, 9).padding(.vertical, 5).onChange(of: workspace.navigator) { search = "" }
+                    EqualSegments(label: "Navigator", titles: ["Items", "Queries", "History"], selection: $workspace.navigator).controlSize(.small)
+                        .padding(.horizontal, 9).padding(.vertical, 5).onChange(of: workspace.navigator) { search = "" }
                     ChromeSearchField(title: workspace.navigator == "Items" ? "Search for item" : "Search queries", text: $search)
                         .focused($panelFocus, equals: .items).padding(.horizontal, 9).padding(.bottom, 4)
                     if workspace.navigator != "Items" { QueryNavigator(workspace: workspace, history: workspace.navigator == "History", search: search) }
@@ -164,7 +162,9 @@ struct WorkspaceView: View {
                         } label: { Image(systemName: "plus") }
                             .fixedSize().controlSize(.small).disabled(!workspace.connected).accessibilityLabel("Create database item")
                     }.padding(.horizontal, 8).frame(height: 27)
-                }.frame(minWidth: 175, idealWidth: 245, maxWidth: 285).background(BrowserChrome.panel)
+                }
+                // The narrowest width at which three equal navigator tabs show their titles.
+                .frame(minWidth: 182, idealWidth: 245, maxWidth: 285).background(BrowserChrome.panel)
             }
             GeometryReader { area in
                 VStack(alignment: .leading, spacing: 0) {
@@ -373,7 +373,7 @@ private struct WorkspaceTabView: View {
         } message: { drafts in
             let keys = tab.schema?.key.map(\.name) ?? []
             let identities = drafts.prefix(8).map { draft in keys.map { $0 + "=" + (draft.original?[$0]?.display ?? "new") }.joined(separator: ", ") }
-            Text(workspace.profile.name + " / " + workspace.database + "\n" + identities.joined(separator: "\n"))
+            Text(workspace.profile.name + " / " + workspace.database(of: tab.object) + "\n" + identities.joined(separator: "\n"))
         }
         .task(id: StructureRequest(tabID: tab.id, section: tab.showStructure ? tab.section : nil)) {
             if tab.showStructure { await workspace.loadStructure(tab) }

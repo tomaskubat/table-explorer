@@ -27,8 +27,8 @@ struct ExportView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tab.object.map { "Export " + $0.name } ?? "Export Query Result").font(.headline).frame(maxWidth: .infinity)
-            Text(workspace.profile.name + " / " + workspace.database).font(.caption).foregroundStyle(.secondary)
+            Text(tab.object.map { "Export " + $0.title } ?? "Export Query Result").font(.headline).frame(maxWidth: .infinity)
+            Text(workspace.profile.name + " / " + workspace.database(of: tab.object)).font(.caption).foregroundStyle(.secondary)
             Group {
                 Picker("Rows", selection: $scope) {
                     Text(tab.object == nil ? "Displayed query result" : "Current page").tag(ExportScope.result)

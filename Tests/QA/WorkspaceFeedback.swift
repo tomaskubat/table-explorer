@@ -19,9 +19,14 @@ import SwiftUI
                     try await directSQL()
                     exit(0)
                 }
+                if CommandLine.arguments.contains("--references-only") {
+                    try await navigatorLayout(); try await references(); try await crossDatabaseReferences()
+                    exit(0)
+                }
                 try await removeFilters()
                 if !CommandLine.arguments.contains("--filters-only") {
                     try await run(); try await refreshData(); try await previewTabs(); try await sharedConnections(); try await directSQL(); try await commitFeedback(); try filterCompletion()
+                    try await navigatorLayout(); try await references(); try await crossDatabaseReferences()
                 }
                 exit(0)
             }

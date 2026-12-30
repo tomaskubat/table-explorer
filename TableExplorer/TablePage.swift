@@ -37,7 +37,7 @@ struct TableRead: Sendable {
     let order: String
     let parameters: [SQLValue]
     init(object: DatabaseObject, filters: [ColumnFilter], sortColumn: String?, descending: Bool, keyColumns: [String] = []) {
-        let table = DatabaseSession.identifier(object.name)
+        let table = object.sql
         var parameters: [SQLValue] = []
         let clauses = filters.filter(\.enabled).compactMap { filter -> String? in
             let column = DatabaseSession.identifier(filter.column)
@@ -86,9 +86,9 @@ extension DatabaseSession {
         }
         if isMariaConnection, object.kind == .table, !filters.contains(where: \.enabled),
            BrowserPreferences.defaults.bool(forKey: "estimateRows") {
-            let stats = "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?"
+            let stats = "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = COALESCE(?, DATABASE()) AND TABLE_NAME = ?"
             let threshold = BrowserPreferences.integer("estimateThreshold", fallback: 500000, range: 1...Int.max)
-            if let value = try? query(stats, parameters: [.text(object.name)], limit: 1).rows.first?.first,
+            if let value = try? query(stats, parameters: object.catalogKey, limit: 1).rows.first?.first,
                let estimate = Int(value.display), estimate > threshold {
                 statements.append(ConsoleEntry(text: stats))
                 let start = max(0, offset)

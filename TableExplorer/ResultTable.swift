@@ -206,14 +206,15 @@ struct ResultTable: NSViewRepresentable {
             guard let query = parent.query else { return }
             let indices = columns.filter(result.columns.indices.contains)
             var fields = indices.map { result.columns[$0] }
+            let target = DatabaseObject(name: "query_result", kind: .table)
             let values = rows.filter(result.rows.indices.contains).map { row in indices.map { result.rows[row][$0] } }
             if format == nil || format == .json || format == .sql { fields = GridClipboard.uniqueFields(fields) }
             do {
                 let text: String
                 if let format {
-                    text = try GridClipboard.encode(values, fields: fields, format: format, table: "query_result", driver: query.driver)
+                    text = try GridClipboard.encode(values, fields: fields, format: format, table: target, driver: query.driver)
                 } else {
-                    text = try GridClipboard.dump(values, fields: fields, table: "query_result", driver: query.driver)
+                    text = try GridClipboard.dump(values, fields: fields, table: target, driver: query.driver)
                 }
                 GridClipboard.copy(text)
             } catch {
@@ -240,7 +241,7 @@ struct ResultTable: NSViewRepresentable {
         return model
     }
 
-    static func width(_ name: String, index: Int, rows: [[SQLValue]], fontSize: Double, family: String = "System") -> CGFloat {
+    static func width(_ name: String, index: Int, rows: [[SQLValue]], fontSize: Double, family: String = "System", accessory: CGFloat = 0) -> CGFloat {
         // Sample only on creation. Paging preserves manual column widths.
         let font = FontChoice.font(family, fontSize)
         let widths = rows.prefix(40).compactMap { row -> CGFloat? in
@@ -251,26 +252,85 @@ struct ResultTable: NSViewRepresentable {
             return (sample as NSString).size(withAttributes: [.font: font]).width
         }
         let header = (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold)]).width
-        return min(260, max(68, ceil(max(header, widths.max() ?? 0)) + 18))
+        return min(260, max(68, ceil(max(header, (widths.max() ?? 0) + accessory)) + 18))
     }
 
-    static func cell(in table: NSTableView) -> NSTableCellView {
+    static func cell(in table: NSTableView) -> ValueCell {
         let id = NSUserInterfaceItemIdentifier("GridValue")
-        if let reused = table.makeView(withIdentifier: id, owner: nil) as? NSTableCellView { return reused }
+        if let reused = table.makeView(withIdentifier: id, owner: nil) as? ValueCell { return reused }
         let cell = ValueCell(), field = NSTextField(labelWithString: "")
         cell.identifier = id
         field.lineBreakMode = .byTruncatingTail; cell.textField = field; cell.addSubview(field)
         return cell
     }
 
-    private final class ValueCell: NSTableCellView {
+    final class ValueCell: NSTableCellView {
+        private var arrow: ReferenceArrow?
+        override var backgroundStyle: NSView.BackgroundStyle { didSet { arrow?.show(on: backgroundStyle) } }
+
+        /// Cells move between columns, so pass nil for a cell without a reference.
+        func showReference(_ reference: ColumnReference?, values: [SQLValue], size: Double, identifier: String, target: AnyObject, action: Selector) {
+            guard let reference else {
+                if arrow?.isHidden == false { arrow?.isHidden = true; needsLayout = true }
+                return
+            }
+            let arrow = arrow ?? ReferenceArrow()
+            if self.arrow == nil { self.arrow = arrow; addSubview(arrow) }
+            arrow.isHidden = false; needsLayout = true
+            arrow.pointSize = GridAppearance.arrowSize(size)
+            arrow.isEnabled = reference.readable
+            arrow.target = target; arrow.action = action
+            let summary = reference.summary(values)
+            arrow.toolTip = summary
+            arrow.setAccessibilityLabel(summary); arrow.setAccessibilityIdentifier(identifier)
+            arrow.show(on: backgroundStyle)
+            window?.invalidateCursorRects(for: arrow)
+        }
+
         override func layout() {
             super.layout()
             guard let field = textField, let font = field.font else { return }
             let height = ceil(font.ascender - font.descender + font.leading) + 2
-            field.frame = CGRect(x: 3, y: floor((bounds.height - height) / 2),
-                                 width: max(0, bounds.width - 6), height: height)
+            var width = bounds.width - 6
+            if let arrow, !arrow.isHidden {
+                let side = min(bounds.width, GridAppearance.arrowWidth(arrow.pointSize))
+                arrow.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: bounds.height)
+                width = bounds.width - side - 3
+            }
+            field.frame = CGRect(x: 3, y: floor((bounds.height - height) / 2), width: max(0, width), height: height)
         }
+    }
+
+    static func arrowSize(_ fontSize: Double) -> CGFloat { min(13, max(8, (fontSize * 0.65).rounded())) }
+    /// The glyph with enough padding around it to be an easy click target.
+    static func arrowWidth(_ pointSize: CGFloat) -> CGFloat { pointSize + 10 }
+
+    final class ReferenceArrow: NSButton {
+        private static let symbol = NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)
+        var pointSize: CGFloat = 0 {
+            didSet { if pointSize != oldValue { symbolConfiguration = .init(pointSize: pointSize, weight: .medium) } }
+        }
+        override var acceptsFirstResponder: Bool { false }
+
+        init() {
+            super.init(frame: .zero)
+            image = Self.symbol; imagePosition = .imageOnly; isBordered = false; title = ""
+            setButtonType(.momentaryChange)
+        }
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+        func show(on background: NSView.BackgroundStyle) {
+            // Fade the view: withAlphaComponent would freeze a dynamic color in the current appearance.
+            contentTintColor = background == .emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            alphaValue = isEnabled ? 1 : 0.6
+        }
+        // A disabled arrow leaves the click to the cell under it.
+        override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+        override func mouseDown(with event: NSEvent) {
+            // The second half of a double click must not follow an arrow in the tab that just opened.
+            if event.clickCount == 1 { super.mouseDown(with: event) }
+        }
+        override func resetCursorRects() { if isEnabled { addCursorRect(bounds, cursor: .pointingHand) } }
     }
 
     static func show(_ value: SQLValue, in cell: NSTableCellView, size: Double, prefix: String = "", style: TableStyle) {

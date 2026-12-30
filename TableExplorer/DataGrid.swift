@@ -51,6 +51,7 @@ struct DataGrid: NSViewRepresentable {
 
     final class GridTable: NSTableView {
         var handler: GridDelegate?
+        private weak var pressed: GridDelegate?
         func releaseTab() {
             guard let handler else { return }
             if handler.editing != nil { window?.endEditing(for: self) }
@@ -75,6 +76,7 @@ struct DataGrid: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
             let r = row(at: point), c = column(at: point)
+            if event.clickCount == 1 { pressed = handler }
             super.mouseDown(with: event)
             if r >= 0, tableColumns.indices.contains(c) {
                 let previous = handler?.tab.focusedRow
@@ -83,7 +85,8 @@ struct DataGrid: NSViewRepresentable {
                 if let previous, previous >= 0, previous < numberOfRows { rowView(atRow: previous, makeIfNecessary: false)?.needsDisplay = true }
                 rowView(atRow: r, makeIfNecessary: false)?.needsDisplay = true
             }
-            if event.clickCount == 2 && r >= 0 && c >= 0 { handler?.edit(in: self, row: r, column: c) }
+            // Following a reference can show another tab between the two clicks.
+            if event.clickCount == 2 && pressed === handler && r >= 0 && c >= 0 { handler?.edit(in: self, row: r, column: c) }
         }
         override func rightMouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
@@ -163,6 +166,9 @@ struct DataGrid: NSViewRepresentable {
         var columns: [(index: Int, name: String)] = []
         var rows: [[SQLValue]] = []
         var markers: [Int: [String: String]] = [:]
+        private var references: [String: ColumnReference] = [:]
+        /// References by result column, with the positions of all columns in their constraint.
+        private var links: [Int: (reference: ColumnReference, positions: [Int])] = [:]
         var style = TableStyle()
         var fontSize = 12.0
         var applying = false
@@ -179,6 +185,21 @@ struct DataGrid: NSViewRepresentable {
             let visible = display.columns.enumerated().filter { !tab.hiddenColumns.contains($0.element) }
             let newMarkers = tab.cellMarkers
             let changedColumns = columns.map(\.name) != visible.map(\.element) || columns.map(\.index) != visible.map(\.offset)
+            let newReferences = tab.references, changedReferences = references != newReferences
+            if changedColumns || changedReferences || switchingTab {
+                references = newReferences; links = [:]
+                for (index, name) in display.columns.enumerated() {
+                    guard let reference = references[name] else { continue }
+                    let positions = reference.columns.compactMap { display.columns.firstIndex(of: $0.local) }
+                    if positions.count == reference.columns.count { links[index] = (reference, positions) }
+                }
+            }
+            func automaticWidth(_ index: Int, _ name: String) -> CGFloat {
+                let accessory = links[index] == nil ? 0 : GridAppearance.arrowWidth(GridAppearance.arrowSize(fontSize))
+                let width = GridAppearance.width(name, index: index, rows: display.rows, fontSize: fontSize, family: style.family, accessory: accessory)
+                tab.widthsWithoutArrow[name] = links[index] == nil ? width : nil
+                return width
+            }
             applying = true
             defer { applying = false }
             if changedColumns {
@@ -186,14 +207,19 @@ struct DataGrid: NSViewRepresentable {
                 columns = visible.map { ($0.offset, $0.element) }
                 for column in columns {
                     let model = GridAppearance.column(column.name, index: column.index, rows: display.rows, fontSize: fontSize, family: style.family,
-                                                      savedWidth: tab.gridWidths[column.name])
+                                                      savedWidth: tab.gridWidths[column.name] ?? automaticWidth(column.index, column.name))
                     table.addTableColumn(model)
                 }
             } else if switchingTab {
                 for (model, column) in zip(table.tableColumns, columns) {
-                    let width = tab.gridWidths[column.name] ?? GridAppearance.width(column.name, index: column.index, rows: display.rows, fontSize: fontSize, family: style.family)
+                    let width = tab.gridWidths[column.name] ?? automaticWidth(column.index, column.name)
                     if width != model.width { model.width = width }
                 }
+            }
+            // References arrive after the first rows. A width the user has changed no longer matches.
+            for model in table.tableColumns {
+                guard let index = Int(model.identifier.rawValue), links[index] != nil, tab.widthsWithoutArrow[model.title] == model.width else { continue }
+                model.width = max(model.width, automaticWidth(index, model.title))
             }
             for column in table.tableColumns {
                 let sorted = column.title == tab.sortColumn
@@ -201,7 +227,8 @@ struct DataGrid: NSViewRepresentable {
                 if table.indicatorImage(in: column) !== indicator { table.setIndicatorImage(indicator, in: column) }
                 column.headerToolTip = sorted ? column.title + (tab.descending ? " · Descending" : " · Ascending") : nil
             }
-            if switchingTab || changedColumns || fontChanged || display.rows != rows || markers != newMarkers {
+            // Reloading would drop an active cell editor, which reloads the table itself when it ends.
+            if switchingTab || changedColumns || (changedReferences && editing == nil) || fontChanged || display.rows != rows || markers != newMarkers {
                 rows = display.rows; markers = newMarkers; table.reloadData()
             }
             let indices = IndexSet(tab.selectedRows.filter(rows.indices.contains))
@@ -226,7 +253,26 @@ struct DataGrid: NSViewRepresentable {
             let prefix = marker == "minus.circle" ? "− " : marker == "plus.circle" ? "+ " : marker == nil ? "" : "✎ "
             GridAppearance.show(value, in: cell, size: fontSize, prefix: prefix, style: style)
             cell.textField?.setAccessibilityIdentifier("grid-\(row)-\(name)")
+            let link = link(row: row, column: column)
+            cell.showReference(link?.reference, values: link?.values ?? [], size: fontSize, identifier: "reference-\(row)-\(name)",
+                               target: self, action: #selector(openReference(_:)))
             return cell
+        }
+        /// Nothing to follow for a NULL key or for one with a pending change.
+        private func link(row: Int, column: Int) -> (reference: ColumnReference, values: [SQLValue])? {
+            guard let link = links[column], rows.indices.contains(row) else { return nil }
+            if let marked = markers[row], link.reference.columns.contains(where: { marked[$0.local] != nil }) { return nil }
+            let values = link.positions.map { rows[row][$0] }
+            return values.contains(.null) ? nil : (link.reference, values)
+        }
+        @objc private func openReference(_ sender: NSButton) {
+            guard let table = tab.grid else { return }
+            let column = table.column(for: sender)
+            guard table.tableColumns.indices.contains(column), let index = Int(table.tableColumns[column].identifier.rawValue),
+                  let link = link(row: table.row(for: sender), column: index) else { return }
+            // The next tab reuses this table view, which refuses focus while it is still empty.
+            table.window?.makeFirstResponder(table)
+            Task { await workspace.open(link.reference, values: link.values) }
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !applying, let table = notification.object as? NSTableView else { return }
@@ -283,7 +329,7 @@ struct DataGrid: NSViewRepresentable {
         func copySelected(format: RowCopyFormat, fallback: Int? = nil) {
             let indices = tab.selectedRows.isEmpty ? fallback.map { [$0] } ?? [] : tab.selectedRows.sorted()
             let values = indices.filter(rows.indices.contains).map { i in columns.map { rows[i][$0.index] } }
-            do { GridClipboard.copy(try GridClipboard.encode(values, fields: columns.map(\.name), format: format, table: tab.title, driver: workspace.profile.driver)) }
+            do { GridClipboard.copy(try GridClipboard.encode(values, fields: columns.map(\.name), format: format, table: tab.object ?? DatabaseObject(name: tab.title, kind: .table), driver: workspace.profile.driver)) }
             catch { tab.error = error.localizedDescription }
         }
 

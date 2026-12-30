@@ -66,6 +66,12 @@ final class WorkspaceLayoutTests: XCTestCase {
         city.click()
         XCUIElement.perform(withKeyModifiers: .shift) { next.click() }
         attach(window, "SQLite two selected rows")
+        let navigator = ["Items", "Queries", "History"].map { window.radioButtons[$0].frame }
+        let itemSearch = window.textFields["Search for item"].frame
+        XCTAssertEqual(navigator[0].width, navigator[1].width, accuracy: 1.5)
+        XCTAssertEqual(navigator[1].width, navigator[2].width, accuracy: 1.5)
+        // The search box extends 5 to 7 pt past its text.
+        XCTAssertEqual(navigator[2].maxX - itemSearch.maxX, 6, accuracy: 3)
         XCTAssertTrue(window.staticTexts["2 of 3 rows selected"].waitForExistence(timeout: 4))
         window.buttons["Export Data"].click()
         let export = app.sheets.firstMatch

@@ -26,7 +26,14 @@ struct DatabaseObject: Hashable, Identifiable, Codable, Sendable {
     enum Kind: String, CaseIterable, Codable, Sendable { case table = "Table", view = "View", procedure = "Procedure", function = "Function" }
     let name: String
     let kind: Kind
+    /// Set only for an object outside the session's current database.
+    var database: String?
     var id: Self { self }
+    var title: String { database.map { $0 + "." + name } ?? name }
+    /// The identifier every statement about this object must use.
+    var sql: String { (database.map { DatabaseSession.identifier($0) + "." } ?? "") + DatabaseSession.identifier(name) }
+    /// Bindings for `SCHEMA = COALESCE(?,DATABASE()) AND NAME = ?` in information_schema.
+    var catalogKey: [SQLValue] { [database.map(SQLValue.text) ?? .null, .text(name)] }
 }
 
 final class MariaHandle {

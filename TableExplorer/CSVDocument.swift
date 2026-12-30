@@ -173,9 +173,10 @@ extension DatabaseSession {
         // MariaDB commits CREATE TABLE implicitly. Publish the complete staging
         // table only after every row commits. RENAME refuses an existing target.
         let stage = newColumns != nil && driver == .mariaDB ? "_csv_" + UUID().uuidString.replacingOccurrences(of: "-", with: "") : nil
-        let destination = Self.identifier(stage ?? object.name)
+        let destination = stage.map(Self.identifier) ?? object.sql
         let ddl: String?
         if let newColumns {
+            guard object.database == nil else { throw BrowserError("Create new tables in the current database.") }
             _ = try CSVImportColumn.createTable(object.name, columns: newColumns, driver: driver)
             ddl = try CSVImportColumn.createTable(stage ?? object.name, columns: newColumns, driver: driver)
         } else {

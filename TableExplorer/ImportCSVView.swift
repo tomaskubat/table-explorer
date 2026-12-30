@@ -1,8 +1,13 @@
 import SwiftUI
 
 struct ImportCSVView: View {
-    enum Target: Hashable { case existing(String), newTable }
+    enum Target: Hashable {
+        case existing(DatabaseObject), newTable
+        /// Nil for a new table, which always goes to the current database.
+        var object: DatabaseObject? { if case let .existing(object) = self { object } else { nil } }
+    }
     let workspace: Workspace
+    private let tables: [DatabaseObject]
     @State private var target: Target
     @State private var tableName = ""
     @State private var fields: [ColumnInfo] = []
@@ -20,8 +25,11 @@ struct ImportCSVView: View {
 
     init(workspace: Workspace, tab: WorkspaceTab?) {
         self.workspace = workspace
-        let current = tab?.object.flatMap { $0.kind == .table ? $0.name : nil }
-        let first = current ?? workspace.objects.first(where: { $0.kind == .table })?.name
+        let tables = workspace.objects.filter { $0.kind == .table }
+        let current = tab?.object.flatMap { $0.kind == .table ? $0 : nil }
+        let first = current ?? tables.first
+        // A table opened from another database is missing from the catalog.
+        self.tables = tables + (current.map { tables.contains($0) ? [] : [$0] } ?? [])
         _target = State(initialValue: first.map(Target.existing) ?? .newTable)
     }
 
@@ -39,7 +47,7 @@ struct ImportCSVView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Import CSV Wizard").font(.headline).frame(maxWidth: .infinity)
-            Text(workspace.profile.name + " / " + workspace.database).font(.caption).foregroundStyle(.secondary)
+            Text(workspace.profile.name + " / " + workspace.database(of: target.object)).font(.caption).foregroundStyle(.secondary)
             Group {
                 HStack {
                     TextField("Source File", text: $file).accessibilityIdentifier("Source File")
@@ -50,7 +58,7 @@ struct ImportCSVView: View {
                 }
                 HStack {
                     Picker("Destination Table", selection: $target) {
-                        ForEach(workspace.objects.filter { $0.kind == .table }) { object in Text(object.name).tag(Target.existing(object.name)) }
+                        ForEach(tables) { object in Text(object.title).tag(Target.existing(object)) }
                         Divider(); Text("Create New Table").tag(Target.newTable)
                     }.accessibilityIdentifier("Import Destination")
                     if target == .newTable { TextField("New Table Name", text: $tableName).accessibilityIdentifier("New Table Name") }
@@ -113,8 +121,8 @@ struct ImportCSVView: View {
                     return try (doc, doc.preview())
                 }.value
                 var columns: [ColumnInfo] = []
-                if case let .existing(name) = destination {
-                    let schema = try await workspace.session.schema(of: DatabaseObject(name: name, kind: .table), driver: workspace.profile.driver)
+                if case let .existing(object) = destination {
+                    let schema = try await workspace.session.schema(of: object, driver: workspace.profile.driver)
                     guard schema.transactional else { throw BrowserError("Choose a transactional destination table.") }
                     columns = schema.columns.filter { !$0.generated }
                 }
@@ -136,7 +144,7 @@ struct ImportCSVView: View {
         let object: DatabaseObject
         let creating = target == .newTable
         switch target {
-        case let .existing(name): object = DatabaseObject(name: name, kind: .table)
+        case let .existing(table): object = table
         case .newTable: object = DatabaseObject(name: tableName, kind: .table)
         }
         if workspace.tabs.contains(where: { $0.object == object && !$0.changes.isEmpty }) {
@@ -150,7 +158,7 @@ struct ImportCSVView: View {
             defer { importing = false; job = nil; workspace.transferBusy = false }
             do {
                 let count = try await workspace.session.importCSV(document, mapping: selected, object: object, driver: workspace.profile.driver, newColumns: columns)
-                workspace.log.append("Imported \(count) rows into \(object.name).")
+                workspace.log.append("Imported \(count) rows into \(object.title).")
                 if creating {
                     await workspace.reloadObjects()
                     await workspace.open(object)

@@ -25,6 +25,7 @@ extension DatabaseSession {
     func planObjectOperation(_ target: ObjectOperationTarget, driver: DatabaseDriver, name: String, definition: String,
                              includeData: Bool, unique: Bool) throws -> [String] {
         let object = target.object, source = Self.identifier(object.name), destination = Self.identifier(name)
+        guard object.database == nil else { throw BrowserError("Switch to the object's database first.") }
         if [.clone, .rename, .addColumn, .addIndex].contains(target.operation), name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw BrowserError("Enter a name.")
         }

@@ -55,6 +55,8 @@ final class WorkspaceTab: Identifiable {
     var focusedColumn: String?
     @ObservationIgnored weak var grid: DataGrid.GridTable?
     @ObservationIgnored var gridWidths: [String: CGFloat] = [:]
+    /// Automatic widths chosen before the column was known to need room for a reference arrow.
+    @ObservationIgnored var widthsWithoutArrow: [String: CGFloat] = [:]
     @ObservationIgnored var gridOrigin: CGPoint?
     var selected: Int? {
         get { if let focusedRow, selectedRows.contains(focusedRow) { return focusedRow }; return selectedRows.min() }
@@ -79,6 +81,7 @@ final class WorkspaceTab: Identifiable {
     var descending = false
     var requestID = UUID()
     var schema: ObjectSchema?
+    var references: [String: ColumnReference] = [:]
     var changes: [RowChange] = []
     var showStructure = false
     var section = "Columns"
@@ -239,6 +242,7 @@ final class Workspace: Identifiable {
     var objectSearchShown = false
     var databaseSelectorShown = false
     var unsavedQueries: [WorkspaceTab] { tabs.filter(\.unsavedSQL) }
+    func database(of object: DatabaseObject?) -> String { object?.database ?? database }
     var hasDrafts: Bool { tabs.contains { !$0.changes.isEmpty } }
     var hasRunningTasks: Bool { maintenanceBusy || transferBusy || tabs.contains { $0.busy } }
     var canRefreshActiveTable: Bool { active.map(canRefresh) ?? false }
@@ -489,7 +493,7 @@ final class Workspace: Identifiable {
             if structure { existing.showStructure = true }
             return
         }
-        let tab = WorkspaceTab(title: object.name, object: object, isPreview: opensInPreview)
+        let tab = WorkspaceTab(title: object.title, object: object, isPreview: opensInPreview)
         tab.showStructure = structure
         if opensInPreview, let index = tabs.firstIndex(where: \.isPreview) {
             tabs[index].requestID = UUID()
@@ -498,6 +502,17 @@ final class Workspace: Identifiable {
             tabs.append(tab)
         }
         activeID = tab.id
+        await loadTable(tab)
+    }
+
+    /// Values follow the order of the constraint's columns.
+    func open(_ reference: ColumnReference, values: [SQLValue]) async {
+        guard connected, reference.readable, values.count == reference.columns.count, !values.contains(.null) else { return }
+        let tab = WorkspaceTab(title: reference.object.title, object: reference.object)
+        tab.filters = zip(reference.columns, values).map { ColumnFilter(column: $0.referenced, operation: .equals, value: $1.display, typed: $1) }
+        tab.appliedFilters = tab.filters
+        tab.filterEditorVisible = true
+        tabs.append(tab); activeID = tab.id
         await loadTable(tab)
     }
 
@@ -519,6 +534,10 @@ final class Workspace: Identifiable {
         guard tabs.contains(where: { $0 === tab }) else { return }
         await load(tab)
         if let metadataError, tab.error == nil { tab.error = metadataError }
+        // Probing referenced tables can wait for their locks, so the rows come first.
+        guard object.kind == .table, tabs.contains(where: { $0 === tab }) else { return }
+        let references = (try? await session.references(of: object, driver: profile.driver)) ?? [:]
+        if tabs.contains(where: { $0 === tab }) { tab.references = references }
     }
 
     func loadStructure(_ tab: WorkspaceTab) async {

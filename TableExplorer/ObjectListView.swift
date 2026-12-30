@@ -4,7 +4,7 @@ struct ObjectListView: View {
     let workspace: Workspace
     let search: String
     private var selection: Binding<DatabaseObject?> {
-        Binding(get: { workspace.active?.object }, set: { object in
+        Binding(get: { workspace.active?.object.flatMap { $0.database == nil ? $0 : nil } }, set: { object in
             guard let object, object != workspace.active?.object else { return }
             workspace.focusArea = .items
             Task { await workspace.open(object, preview: true) }
